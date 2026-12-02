@@ -12,6 +12,8 @@ La versión publicada se ve al pie de cada pantalla. Si no coincide con la últi
 
 | Versión | Cambios |
 |---|---|
+| 1.39.0 | Carpeta para archivos contables (solo Jonathan, Chrome/Edge de computadora): en Configuración se elige una carpeta una vez; al pasar facturas a cuentas por pagar los .csv se guardan solos ahí (con la hora en el nombre y, si se quiere, en subcarpetas por sociedad y mes), sin tapar archivos que ya existan. Desde «Ya en cuentas por pagar» se pueden volver a guardar con un botón. Los demás y el celular siguen descargando como antes. |
+| 1.38.1 | Apps Script: nuevo archivo «Respaldo.gs» con respaldo automático de la hoja todos los viernes a las 5 p.m. en la carpeta de Drive «Respaldos CxP» (copia de la hoja + Excel, guarda los últimos 12). La aplicación no cambia. |
 | 1.38.0 | Aplicados recientemente: ordenados del más nuevo al más viejo (por fecha del pago) y control «En contabilidad»: cada pago muestra «Falta en contabilidad» con «✓ Ya lo registré» (queda en verde con fecha y quién, se puede deshacer). Aviso con cuántos faltan y su total; filtros Faltan en contabilidad · Ya registrados · Todos («Ver más» de 15 en 15). Lo aplicado antes del 27/11/2026 cuenta como ya registrado. No cambia el Apps Script. |
 | 1.37.2 | Imprimir reporte: ya no sale la primera hoja en blanco. Un proveedor con muchas facturas (más de 14) puede seguir en la hoja siguiente, repitiendo el encabezado de la tabla; los cortos siguen sin partirse y el total del proveedor no se repite. |
 | 1.37.1 | Corrige el parpadeo de la barra de arriba en el iPhone al bajar: la barra va fija y un espacio guarda su alto, así el contenido no salta cuando se achica. |

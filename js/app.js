@@ -9,6 +9,7 @@ import { CAMPOS as CAMPOS_IMP, leerFilas, filaEncabezado, sugerirMapeo, preparar
 import { archivoContable, lineaContable } from './contable.js';
 import { construirArchivo } from './banco.js';
 import * as BCT from './bct.js';
+import * as Carpeta from './carpeta.js';
 import {
   money, fmtNum, parseNum, parseMonto, formatearMontoEscrito, fechaHora, fmtFecha, hoyISO, esc, errorIBAN, fmtIBAN, sumarDias, round2, MONEDAS,
 } from './util.js';
@@ -2059,12 +2060,12 @@ async function pasarRecibidasConfirmado(items, elegidos, codigosNuevos = {}) {
     const porClave = Object.fromEntries(ok.map(({ x, id }) => [x.r.clave, { facturaId: id }]));
     try { await cambiarRecibidas(ok.map(({ x }) => x.r.clave), { estado: 'cxp' }, porClave); }
     catch (e) { avisar('Las facturas quedaron en cuentas por pagar, pero no se pudo marcar en «Recibidas»: ' + e.message, 'error'); }
-    dialogoArchivosContables(ok.map(({ x }) => x.r), `✓ ${ok.length} ${ok.length === 1 ? 'factura pasó' : 'facturas pasaron'} a cuentas por pagar`, errores);
+    dialogoArchivosContables(ok.map(({ x }) => x.r), `✓ ${ok.length} ${ok.length === 1 ? 'factura pasó' : 'facturas pasaron'} a cuentas por pagar`, errores, { auto: true });
   } else if (errores.length) avisar(errores.slice(0, 3).join(' · '), 'error');
 }
 
 /** Archivos para el sistema contable: uno por sociedad y moneda. */
-function dialogoArchivosContables(filas, titulo, errores = []) {
+function dialogoArchivosContables(filas, titulo, errores = [], { auto = false } = {}) {
   const ctx = contextoRecibidas();
   const grupos = new Map();
   for (const r of filas) {
@@ -2079,18 +2080,75 @@ function dialogoArchivosContables(filas, titulo, errores = []) {
     const corto = g.soc === 'OTRA' ? 'OTRA' : S.nombreSociedad(g.soc);
     const mon = g.moneda === 'USD' ? 'DOLARES' : g.moneda === 'CRC' ? 'COLONES' : g.moneda;
     const total = round2(g.filas.reduce((t, r) => t + (Number(r.total) || 0), 0));
-    return { nombre: `${limpioArchivo(corto).toUpperCase().replace(/\s+/g, '_')}_${mon}_${sufijo}.csv`, filas: g.filas, total, moneda: g.moneda };
+    const mes = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}`;
+    return { nombre: `${limpioArchivo(corto).toUpperCase().replace(/\s+/g, '_')}_${mon}_${sufijo}.csv`, filas: g.filas, total, moneda: g.moneda,
+      sub: [limpioArchivo(corto) || 'OTRA', mes] };
   });
+  REC.horaArchivos = `${String(hoy.getHours()).padStart(2, '0')}-${String(hoy.getMinutes()).padStart(2, '0')}`;
   abrirDialogo(`<header class="dlg-cab"><div><h2>${esc(titulo)}</h2><p class="sub">Archivos para subir al sistema contable: uno por sociedad y moneda, con el mismo formato del reporte de GTI.</p></div><button class="btn-cerrar" data-act="cerrar" aria-label="Cerrar">×</button></header>
     <div class="dlg-cuerpo">
       ${errores.length ? `<div class="aviso"><strong>No se pasaron ${errores.length}:</strong><ul>${errores.map((e) => `<li>${esc(e)}</li>`).join('')}</ul></div>` : ''}
       ${REC.archivos.map((a, i) => `<div class="rc-arch"><span>📄 <b>${esc(a.nombre)}</b><br><span class="sub">${a.filas.length} ${a.filas.length === 1 ? 'factura' : 'facturas'} · ${MONEDAS[a.moneda] ? money(a.total, a.moneda) : fmtNum(a.total)}</span></span>
         <button class="btn primario chico" data-act="rc-bajar" data-v="${i}">Descargar</button></div>
         <pre class="txt rc-pre">${esc(a.filas.slice(0, 3).map(lineaContable).join('\n'))}${a.filas.length > 3 ? '\n…' : ''}</pre>`).join('')}
+      <div id="rc-carpeta" class="rc-carpeta" hidden></div>
       <div class="acciones-fila">${REC.archivos.length > 1 ? '<button class="btn" data-act="rc-bajar-todos">Descargar todos</button>' : ''}<button class="btn" data-act="cerrar">Cerrar</button></div>
       <p class="sub">Decimales con punto, sin espacios en los nombres y 0 donde no hay monto: listo para subir sin arreglarlo. Se puede volver a descargar desde «Ya en cuentas por pagar».</p>
     </div>`);
+  prepararCarpetaContable(auto);
 }
+
+// ---------------------------------------------------------------- Carpeta para archivos contables (1.39.0, solo Jonathan)
+const usaCarpeta = () => S.esAdmin() && Carpeta.soportado();
+
+/** Muestra en el diálogo dónde se guardaron (o el botón para guardarlos) si hay carpeta elegida. */
+async function prepararCarpetaContable(auto) {
+  if (!usaCarpeta()) return;
+  const c = await Carpeta.carpeta();
+  const caja = document.getElementById('rc-carpeta');
+  if (!caja) return;
+  caja.hidden = false;
+  if (!c?.handle) {
+    caja.innerHTML = `<span class="sub">💡 Puede elegir una carpeta para que estos archivos se guarden solos: <button class="btn-link" data-act="carpeta-elegir">Elegir carpeta</button></span>`;
+    return;
+  }
+  const p = await Carpeta.permiso(false);
+  if (auto && p === 'granted') { await guardarEnCarpeta(); return; }
+  caja.innerHTML = `<button class="btn primario" data-act="carpeta-guardar">📁 Guardar en «${esc(c.handle.name)}»</button>
+    <span class="sub">${auto ? 'Chrome pide permiso para usar la carpeta: toque el botón y luego «Permitir».' : 'Guarda otra vez estos archivos en su carpeta.'}</span>`;
+}
+
+async function guardarEnCarpeta() {
+  const caja = document.getElementById('rc-carpeta');
+  try {
+    if (await Carpeta.permiso(true) !== 'granted') { avisar('Chrome no dio permiso para usar la carpeta. Use «Descargar».', 'error'); return; }
+    const hora = REC.horaArchivos || '';
+    const hechos = await Carpeta.guardar(REC.archivos.map((a) => ({
+      nombre: a.nombre.replace(/\.csv$/i, hora ? `_${hora}.csv` : '.csv'), sub: a.sub,
+      blob: new Blob([archivoContable(a.filas)], { type: 'text/csv' }),
+    })));
+    if (caja) caja.innerHTML = `<div class="rc-carpeta-ok">✓ ${hechos.length === 1 ? 'Guardado' : `Guardados ${hechos.length} archivos`} en su carpeta:<ul>${hechos.map((h) => `<li class="mono">${esc(h.ruta)}</li>`).join('')}</ul></div>`;
+    avisar(hechos.length === 1 ? 'Archivo guardado en su carpeta' : `${hechos.length} archivos guardados en su carpeta`);
+  } catch (err) {
+    avisar('No se pudo guardar en la carpeta: ' + err.message + '. Use «Descargar».', 'error');
+  }
+}
+
+function seccionCarpetaContable() {
+  if (!S.esAdmin()) return '';
+  if (!Carpeta.soportado()) return `<section class="bloque"><h2>Carpeta para archivos contables</h2><p class="sub">Disponible en Chrome o Edge de computadora. En este dispositivo los archivos se descargan como siempre.</p></section>`;
+  const c = ui.carpetaInfo;
+  if (c === undefined) { Carpeta.carpeta().then((x) => { ui.carpetaInfo = x || null; render(); }); }
+  return `<section class="bloque">
+    <h2>Carpeta para archivos contables</h2>
+    <p class="sub">Cuando pase facturas a cuentas por pagar, los archivos para el sistema contable se guardan solos en esta carpeta (solo en esta computadora). Puede ser una carpeta compartida de la nube.</p>
+    ${c?.handle ? `<p>📁 <b>${esc(c.handle.name)}</b></p>
+      <label class="check-fila"><input type="checkbox" data-in="carpeta-sub" ${c.subcarpetas !== false ? 'checked' : ''}> Ordenar en subcarpetas por sociedad y mes (por ejemplo <span class="mono">${esc(c.handle.name)}\\Nosavar\\2026-12</span>)</label>
+      <div class="acciones-fila"><button class="btn" data-act="carpeta-elegir">Cambiar carpeta</button><button class="btn" data-act="carpeta-quitar">Quitar</button></div>`
+    : `<div class="acciones-fila"><button class="btn primario" data-act="carpeta-elegir">Elegir carpeta…</button></div>`}
+  </section>`;
+}
+
 function bajarArchivoContable(i) {
   const a = REC.archivos[i];
   if (a) descargar(a.nombre, new Blob([archivoContable(a.filas)], { type: 'text/csv' }));
@@ -3133,7 +3191,7 @@ function vistaConfig() {
     </form>`).join('') : '<p class="sub">Aparecerán al cargar el Excel.</p>'}
   </section>
 
-  ${S.esAdmin() ? seccionUsuarios() + seccionPines() + seccionAnuladas() : ''}
+  ${S.esAdmin() ? seccionUsuarios() + seccionPines() + seccionCarpetaContable() + seccionAnuladas() : ''}
 
   ${S.esAdmin() ? `<section class="bloque">
     <h2>Volver a cargar el Excel</h2>
@@ -3581,6 +3639,16 @@ const acciones = {
     if (filas.length) dialogoArchivosContables(filas, 'Archivo para el sistema contable');
   },
   'rc-bajar': (v) => bajarArchivoContable(Number(v)),
+  'carpeta-guardar': () => guardarEnCarpeta(),
+  'carpeta-elegir': async () => {
+    try {
+      const c = await Carpeta.elegir();
+      ui.carpetaInfo = c;
+      avisar(`Carpeta elegida: ${c.handle.name}`);
+      if (document.getElementById('rc-carpeta')) await guardarEnCarpeta(); else render();
+    } catch (err) { if (err?.name !== 'AbortError') avisar('No se pudo elegir la carpeta: ' + err.message, 'error'); }
+  },
+  'carpeta-quitar': async () => { await Carpeta.quitar(); ui.carpetaInfo = null; avisar('Ya no se guardan en una carpeta: se descargan como antes'); render(); },
   'rc-bajar-todos': () => REC.archivos.forEach((a, i) => setTimeout(() => bajarArchivoContable(i), i * 400)),
   'fecha-borrar': (v) => ponerFiltroFecha(v, ''),
   'fecha-cal': (v, el) => {
@@ -3743,6 +3811,7 @@ document.addEventListener('change', async (e) => {
     return;
   }
   if (k === 'r-soc') { ui.rep.soc = el.value; render(); return; }
+  if (k === 'carpeta-sub') { Carpeta.ponerSubcarpetas(el.checked).then(async () => { ui.carpetaInfo = await Carpeta.carpeta(); render(); }); return; }
   if (k === 'rc-bloque-ck') { marcarBloque(el.dataset.v, el.checked); return; }
   if (k === 'rc-pasadas-fecha') { REC.pasadasFecha = el.value; REC.pasadas = el.value ? 'fecha' : 'todas'; REC.sel.clear(); render(); return; }
   if (k === 'rc-sel') { if (el.checked) REC.sel.add(el.dataset.v); else REC.sel.delete(el.dataset.v); render(); return; }

@@ -1185,3 +1185,9 @@ html { scroll-padding-top: 64px; }
 @media (max-width: 760px) { .ap-conta { margin-left: 0; flex-wrap: wrap; white-space: normal; } }
 .aplicado-cab { grid-template-columns: 90px minmax(140px, 1.3fr) minmax(90px, .9fr) 130px minmax(120px, 1.1fr) auto 18px; }
 @media (max-width: 760px) { .aplicado-cab { grid-template-columns: 1fr auto; } .aplicado-cab .ap-conta { grid-column: 1 / -1; } }
+
+/* 1.39.0: carpeta para archivos contables */
+.rc-carpeta { margin: 10px 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.rc-carpeta-ok { background: #ECFDF5; border: 1px solid #A7F3D0; color: #065F46; border-radius: 10px; padding: 10px 14px; width: 100%; }
+.rc-carpeta-ok ul { margin: 6px 0 0; padding-left: 18px; }
+.rc-carpeta-ok .mono { font-size: 12.5px; word-break: break-all; }
