@@ -2134,16 +2134,24 @@ async function guardarEnCarpeta() {
   }
 }
 
+/** 1.39.2: en Configuración, botón para dar el permiso de guardar (y prueba que se puede escribir). */
+async function probarPermisoCarpeta() {
+  const p = await Carpeta.permiso(false);
+  ui.carpetaPermiso = p;
+  render();
+}
+
 function seccionCarpetaContable() {
   if (!S.esAdmin()) return '';
   if (!Carpeta.soportado()) return `<section class="bloque"><h2>Carpeta para archivos contables</h2><p class="sub">Disponible en Chrome o Edge de computadora. En este dispositivo los archivos se descargan como siempre.</p></section>`;
   const c = ui.carpetaInfo;
-  if (c === undefined) { Carpeta.carpeta().then((x) => { ui.carpetaInfo = x || null; render(); }); }
+  if (c === undefined) { Carpeta.carpeta().then(async (x) => { ui.carpetaInfo = x || null; ui.carpetaPermiso = x ? await Carpeta.permiso(false) : undefined; render(); }); }
   return `<section class="bloque">
     <h2>Carpeta para archivos contables</h2>
     <p class="sub">Cuando pase facturas a cuentas por pagar, los archivos para el sistema contable se guardan solos en esta carpeta (solo en esta computadora). Puede ser una carpeta compartida de la nube.</p>
     ${c?.handle ? `<p>📁 <b>${esc(c.handle.name)}</b></p>
       <label class="check-fila"><input type="checkbox" data-in="carpeta-sub" ${c.subcarpetas !== false ? 'checked' : ''}> Ordenar en subcarpetas por sociedad y mes (por ejemplo <span class="mono">${esc(c.handle.name)}\\Nosavar\\2026-12</span>)</label>
+      ${ui.carpetaPermiso === 'granted' ? '<p class="ok-txt">✓ Permiso para guardar: listo.</p>' : `<p><button class="btn primario" data-act="carpeta-permiso">Dar permiso para guardar</button> <span class="sub">Chrome pregunta «¿Guardar cambios…?» o «¿Permitir editar?»: toque Permitir.</span></p>`}
       <div class="acciones-fila"><button class="btn" data-act="carpeta-elegir">Cambiar carpeta</button><button class="btn" data-act="carpeta-quitar">Quitar</button></div>`
     : `<div class="acciones-fila"><button class="btn primario" data-act="carpeta-elegir">Elegir carpeta…</button></div>`}
   </section>`;
@@ -3640,12 +3648,20 @@ const acciones = {
   },
   'rc-bajar': (v) => bajarArchivoContable(Number(v)),
   'carpeta-guardar': () => guardarEnCarpeta(),
+  'carpeta-permiso': async () => {
+    try {
+      const p = await Carpeta.permiso(true);
+      ui.carpetaPermiso = p;
+      avisar(p === 'granted' ? 'Permiso dado: los archivos se guardarán solos en su carpeta' : 'Chrome no dio el permiso (' + p + ')', p === 'granted' ? 'ok' : 'error');
+      render();
+    } catch (err) { avisar('No se pudo pedir el permiso: ' + (err?.name || '') + ' ' + (err?.message || err), 'error'); }
+  },
   'carpeta-elegir': async () => {
     try {
       const c = await Carpeta.elegir();
       ui.carpetaInfo = c;
       avisar(`Carpeta elegida: ${c.handle.name}`);
-      if (document.getElementById('rc-carpeta')) await guardarEnCarpeta(); else render();
+      if (document.getElementById('rc-carpeta')) await guardarEnCarpeta(); else { render(); probarPermisoCarpeta(); }
     } catch (err) {
       // 1.39.1: mostrar siempre qué respondió Chrome (antes «AbortError» no mostraba nada).
       console.warn('[carpeta]', err);
