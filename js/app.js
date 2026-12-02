@@ -3646,7 +3646,13 @@ const acciones = {
       ui.carpetaInfo = c;
       avisar(`Carpeta elegida: ${c.handle.name}`);
       if (document.getElementById('rc-carpeta')) await guardarEnCarpeta(); else render();
-    } catch (err) { if (err?.name !== 'AbortError') avisar('No se pudo elegir la carpeta: ' + err.message, 'error'); }
+    } catch (err) {
+      // 1.39.1: mostrar siempre qué respondió Chrome (antes «AbortError» no mostraba nada).
+      console.warn('[carpeta]', err);
+      avisar(err?.name === 'AbortError'
+        ? 'Chrome no entregó la carpeta (se canceló o Chrome no permite esa carpeta). Pruebe con una carpeta nueva creada por usted, por ejemplo en el Escritorio. Detalle: ' + (err.message || err.name)
+        : 'No se pudo elegir la carpeta: ' + (err?.name || '') + ' ' + (err?.message || err), 'error');
+    }
   },
   'carpeta-quitar': async () => { await Carpeta.quitar(); ui.carpetaInfo = null; avisar('Ya no se guardan en una carpeta: se descargan como antes'); render(); },
   'rc-bajar-todos': () => REC.archivos.forEach((a, i) => setTimeout(() => bajarArchivoContable(i), i * 400)),

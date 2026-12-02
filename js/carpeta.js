@@ -31,7 +31,9 @@ export async function carpeta() {
   return cache;
 }
 export async function elegir() {
-  const handle = await window.showDirectoryPicker({ id: 'cxp-contable', mode: 'readwrite' });
+  const handle = await window.showDirectoryPicker({ id: 'cxp-contable', mode: 'readwrite', startIn: 'documents' });
+  // Pedir el permiso de edición de una vez (Chrome muestra «¿Permitir editar…?»).
+  try { if ((await handle.queryPermission({ mode: 'readwrite' })) !== 'granted') await handle.requestPermission({ mode: 'readwrite' }); } catch { /* se pide al guardar */ }
   const actual = await carpeta();
   cache = { handle, subcarpetas: actual ? actual.subcarpetas !== false : true };
   await escribir(cache);
