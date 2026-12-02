@@ -12,6 +12,7 @@ La versión publicada se ve al pie de cada pantalla. Si no coincide con la últi
 
 | Versión | Cambios |
 |---|---|
+| 1.39.3 | Se quita de Configuración la «Carpeta para archivos contables» (en la computadora de Jonathan Chrome cancelaba la elección). Los archivos contables se descargan como antes; para que caigan en OneDrive se configura la carpeta de descargas de Chrome. |
 | 1.39.2 | Carpeta para archivos contables: la carpeta se elige sin pedir edición en la misma ventana (en algunas computadoras Chrome la cancelaba); el permiso para guardar se da aparte con el botón «Dar permiso para guardar» en Configuración, o al guardar por primera vez. |
 | 1.39.1 | Carpeta para archivos contables: si Chrome no entrega la carpeta, ahora se muestra el motivo (antes no pasaba nada); el permiso de edición se pide apenas se elige la carpeta. |
 | 1.39.0 | Carpeta para archivos contables (solo Jonathan, Chrome/Edge de computadora): en Configuración se elige una carpeta una vez; al pasar facturas a cuentas por pagar los .csv se guardan solos ahí (con la hora en el nombre y, si se quiere, en subcarpetas por sociedad y mes), sin tapar archivos que ya existan. Desde «Ya en cuentas por pagar» se pueden volver a guardar con un botón. Los demás y el celular siguen descargando como antes. |

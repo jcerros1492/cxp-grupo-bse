@@ -2099,7 +2099,10 @@ function dialogoArchivosContables(filas, titulo, errores = [], { auto = false } 
 }
 
 // ---------------------------------------------------------------- Carpeta para archivos contables (1.39.0, solo Jonathan)
-const usaCarpeta = () => S.esAdmin() && Carpeta.soportado();
+// 1.39.3: desactivado a pedido de Jonathan (Chrome cancelaba la elección de carpeta en su computadora).
+// Para guardar en OneDrive se usa la carpeta de descargas de Chrome. El código queda por si se reactiva.
+const CARPETA_ACTIVA = false;
+const usaCarpeta = () => CARPETA_ACTIVA && S.esAdmin() && Carpeta.soportado();
 
 /** Muestra en el diálogo dónde se guardaron (o el botón para guardarlos) si hay carpeta elegida. */
 async function prepararCarpetaContable(auto) {
@@ -3199,7 +3202,7 @@ function vistaConfig() {
     </form>`).join('') : '<p class="sub">Aparecerán al cargar el Excel.</p>'}
   </section>
 
-  ${S.esAdmin() ? seccionUsuarios() + seccionPines() + seccionCarpetaContable() + seccionAnuladas() : ''}
+  ${S.esAdmin() ? seccionUsuarios() + seccionPines() + seccionAnuladas() : ''}
 
   ${S.esAdmin() ? `<section class="bloque">
     <h2>Volver a cargar el Excel</h2>
