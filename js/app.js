@@ -3220,7 +3220,15 @@ function abrirDialogo(html) {
   if (!$dialog.open) $dialog.showModal();
 }
 function cerrarDialogo() { if ($dialog.open) $dialog.close(); }
-$dialog.addEventListener('click', (e) => { if (e.target === $dialog) cerrarDialogo(); });
+// 1.39.4: cerrar al tocar fuera del recuadro SOLO si el clic empezó y terminó fuera. Antes, al seleccionar
+// el texto de una casilla arrastrando el mouse y soltarlo fuera del recuadro, la ventana se cerraba sola.
+let dlgDownFuera = false;
+$dialog.addEventListener('pointerdown', (e) => { dlgDownFuera = e.target === $dialog && fueraDelRecuadro(e); });
+$dialog.addEventListener('click', (e) => { if (e.target === $dialog && dlgDownFuera && fueraDelRecuadro(e)) cerrarDialogo(); dlgDownFuera = false; });
+function fueraDelRecuadro(e) {
+  const r = $dialog.getBoundingClientRect();
+  return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+}
 
 function avisar(msg, tipo = 'ok') {
   const t = document.createElement('div');
