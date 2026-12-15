@@ -641,6 +641,15 @@ function vistaAplicar() {
       ids.push(S.adjLote(l.id)?.id);
       try { for (const y of JSON.parse(l.detalle || '[]')) ids.push(S.docLinea(l.id, y.codigo)?.archivo?.id); } catch { /* sin detalle */ }
     }
+    // 1.40.0: en computadora, también los PDF de las facturas por aplicar (máximo 10, de uno en uno).
+    if (esComputadora()) {
+      const pdfs = [];
+      for (const l of lotes) for (const ln of l.lineas || []) for (const x of ln.items || []) {
+        const id = S.pdfFactura(x.f?.id)?.id;
+        if (id && !pdfs.includes(id)) pdfs.push(id);
+      }
+      ids.push(...pdfs.slice(0, 10));
+    }
     Sync.precargarArchivos(ids);
   }, 1500);
   return `
@@ -1226,8 +1235,16 @@ ${f.revision ? `        <p class="ancho aviso-pruebas">Norman pidió revisar est
         <div class="ancho">${campoArchivo('mov|' + f.id, 'PDF de la nota de crédito o del comprobante · opcional')}</div>
         <div class="ancho"><button class="btn primario" type="submit">Registrar</button></div>
       </form>` : ''}
-    </div>`);
+    </div>`);  // 1.40.0: empezar a traer el PDF de la factura apenas se abre el detalle (sin esperar al clic en «Ver factura»).
+  adelantarPdf(S.pdfFactura(f.id)?.id);
 }
+
+/** 1.40.0: trae un PDF en segundo plano (si ya está en el dispositivo o ya viene en camino, no hace nada). */
+function adelantarPdf(id) {
+  if (!id || !navigator.onLine) return;
+  Sync.leerArchivo(id).catch(() => { /* se vuelve a intentar al abrirlo */ });
+}
+const esComputadora = () => !window.matchMedia?.('(pointer: coarse)').matches;
 
 // ---------------------------------------------------------------- Pago autorizado por Norman
 

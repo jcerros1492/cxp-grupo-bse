@@ -12,6 +12,7 @@ La versión publicada se ve al pie de cada pantalla. Si no coincide con la últi
 
 | Versión | Cambios |
 |---|---|
+| 1.40.0 | Las facturas abren más rápido: al abrir el detalle de una factura, su PDF empieza a traerse de una vez (al tocar «Ver factura» ya viene en camino o listo). En computadora, «Por aplicar» además adelanta en segundo plano hasta 10 PDF de las facturas por aplicar, de uno en uno y esperando si hay cambios guardándose. |
 | 1.39.4 | Las ventanas (por ejemplo «Pasar a crédito») ya no se cierran solas al seleccionar el texto de una casilla arrastrando el mouse y soltarlo fuera del recuadro. Siguen cerrándose con un clic normal fuera, con × o con Cancelar. |
 | 1.39.3 | Se quita de Configuración la «Carpeta para archivos contables» (en la computadora de Jonathan Chrome cancelaba la elección). Los archivos contables se descargan como antes; para que caigan en OneDrive se configura la carpeta de descargas de Chrome. |
 | 1.39.2 | Carpeta para archivos contables: la carpeta se elige sin pedir edición en la misma ventana (en algunas computadoras Chrome la cancelaba); el permiso para guardar se da aparte con el botón «Dar permiso para guardar» en Configuración, o al guardar por primera vez. |

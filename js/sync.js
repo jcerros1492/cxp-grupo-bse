@@ -399,6 +399,9 @@ export async function precargarArchivos(ids) {
     for (const id of [...new Set(ids.filter(Boolean))]) {
       if (!navigator.onLine || !estado.sesion?.token) break;
       if (await copiaLocal(id)) continue;
+      // 1.40.0: no competir con lo que se está guardando: espera (hasta 1 min) a que no haya cambios pendientes ni sincronización.
+      for (let t = 0; (sincronizando || estado.pendientes.length) && t < 30; t++) await new Promise((r) => setTimeout(r, 2000));
+      if (sincronizando || estado.pendientes.length) break;
       try { await leerArchivo(id); } catch { /* se intenta al abrirlo */ }
     }
   } finally { precargando = false; }
