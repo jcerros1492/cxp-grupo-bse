@@ -1192,3 +1192,16 @@ html { scroll-padding-top: 64px; }
 .rc-carpeta-ok ul { margin: 6px 0 0; padding-left: 18px; }
 .rc-carpeta-ok .mono { font-size: 12.5px; word-break: break-all; }
 .ok-txt { color: #166534; font-weight: 700; }
+
+/* 1.40.1: en el celular el cuadro por sociedad cabe entero (nombres cortos, letra y espacios menores) */
+.tp-corto { display: none; }
+@media (max-width: 760px) {
+  .tp-largo { display: none; }
+  .tp-corto { display: inline; }
+  .tot-prog { padding: 12px 12px; }
+  .tp-tabla { font-size: 13px; table-layout: auto; }
+  .tp-tabla th, .tp-tabla td { padding: 7px 4px; }
+  .tp-tabla th:first-child, .tp-tabla td:first-child { padding-left: 2px; }
+  .tp-tabla th:last-child, .tp-tabla td:last-child { padding-right: 2px; }
+  .tp-tabla tfoot td { font-size: 13.5px; }
+}

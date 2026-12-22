@@ -706,8 +706,8 @@ function totalesProgramado(titulo) {
       <button type="button" class="btn chico tp-btn" data-act="tot-prog" aria-expanded="${abierto}">${abierto ? 'Ocultar ▴' : 'Ver por sociedad ▾'}</button>
     </div>
     ${abierto ? `<div class="tp-tabla-scroll"><table class="tp-tabla"><thead><tr><th>Sociedad</th><th class="num">Colones</th><th class="num">Dólares</th></tr></thead>
-      <tbody>${socs.map((k) => `<tr><td>${esc(nombreLegalSociedad(k))}</td><td class="num">${m(porSoc.get(k).CRC, 'CRC')}</td><td class="num">${m(porSoc.get(k).USD, 'USD')}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td>Total Grupo BSE</td><td class="num">${m(t.CRC, 'CRC')}</td><td class="num">${m(t.USD, 'USD')}</td></tr></tfoot></table></div>` : ''}
+      <tbody>${socs.map((k) => `<tr><td><span class="tp-largo">${esc(nombreLegalSociedad(k))}</span><span class="tp-corto">${esc(S.nombreSociedad(k))}</span></td><td class="num">${m(porSoc.get(k).CRC, 'CRC')}</td><td class="num">${m(porSoc.get(k).USD, 'USD')}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td><span class="tp-largo">Total Grupo BSE</span><span class="tp-corto">Total</span></td><td class="num">${m(t.CRC, 'CRC')}</td><td class="num">${m(t.USD, 'USD')}</td></tr></tfoot></table></div>` : ''}
   </section>`;
 }
 
