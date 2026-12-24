@@ -84,8 +84,10 @@ export function lotesPendientes() {
   for (const p of programacionesPendientes()) {
     const f = factura(p.facturaId);
     if (!f || f.revision) continue; // en revisión: espera a que la marquen como revisada
-    const clave = [f.sociedad, f.moneda, p.fechaPago].join('|');
-    if (!mapa.has(clave)) mapa.set(clave, { clave, sociedad: f.sociedad, moneda: f.moneda, fecha: p.fechaPago, lineas: new Map() });
+    // 1.41.0: lo ya enviado al banco se agrupa por la fecha que llevó el .txt (puede juntar pagos programados en fechas distintas).
+    const fecha = envioDe(p.id)?.fechaPago || p.fechaPago;
+    const clave = [f.sociedad, f.moneda, fecha].join('|');
+    if (!mapa.has(clave)) mapa.set(clave, { clave, sociedad: f.sociedad, moneda: f.moneda, fecha, lineas: new Map() });
     const lote = mapa.get(clave);
     if (!lote.lineas.has(f.codigo)) lote.lineas.set(f.codigo, { codigo: f.codigo, items: [] });
     lote.lineas.get(f.codigo).items.push({ p, f });
@@ -94,9 +96,16 @@ export function lotesPendientes() {
   for (const l of lotes) {
     l.lineas = [...l.lineas.values()].map((ln) => completarLinea(l, ln));
     l.total = round2(l.lineas.reduce((s, x) => s + x.total, 0));
-    l.cuentaDebito = datos().sociedades[l.sociedad]?.[l.moneda === 'USD' ? 'cuentaUSD' : 'cuentaCRC'] || '';
+    l.cuentaDebito = cuentaDebitoDe(l.sociedad, l.moneda);
   }
   return lotes;
+}
+const cuentaDebitoDe = (soc, mon) => datos().sociedades[soc]?.[mon === 'USD' ? 'cuentaUSD' : 'cuentaCRC'] || '';
+
+/** Descripción para el banco: «Pago Fact 1 2 [mas Intereses] ALIAS». */
+export function sugerirDescripcion(prov, items, extra) {
+  const alias = prov.alias || prov.nombre.split(/\s+/).slice(0, 2).join(' ');
+  return `Pago Fact ${items.map((x) => x.f.documento).join(' ')}${extra > 0 ? ' mas Intereses' : ''} ${alias}`.replace(/\s+/g, ' ').trim();
 }
 
 function completarLinea(lote, ln) {
@@ -104,9 +113,7 @@ function completarLinea(lote, ln) {
   const b = borradores[lote.clave + '|' + ln.codigo] || {};
   const facturas = round2(ln.items.reduce((s, x) => s + x.p.monto, 0));
   const extra = round2(b.extra || 0);
-  const docs = ln.items.map((x) => x.f.documento).join(' ');
-  const alias = prov.alias || prov.nombre.split(/\s+/).slice(0, 2).join(' ');
-  const sugerida = `Pago Fact ${docs}${extra > 0 ? ' mas Intereses' : ''} ${alias}`.replace(/\s+/g, ' ').trim();
+  const sugerida = sugerirDescripcion(prov, ln.items, extra);
   return {
     ...ln, prov, extra, facturas, total: round2(facturas + extra),
     descripcion: b.descripcion ?? sugerida, sugerida,
@@ -124,7 +131,7 @@ export function aplicarLote(lote, { comprobante, fecha }) {
     lineas: lote.lineas.map((ln) => ({ codigo: ln.codigo, total: ln.total, extra: ln.extra, descripcion: ln.descripcion, documentos: ln.items.map((x) => x.f.documento) })),
   });
   if (!r.error) {
-    for (const ln of lote.lineas) delete borradores[lote.clave + '|' + ln.codigo];
+    for (const ln of lote.lineas) if (!ln.enviada) delete borradores[lote.clave + '|' + ln.codigo]; // lo enviado ya no usa el borrador
     try { localStorage.setItem('cxp-borradores', JSON.stringify(borradores)); } catch { /* sin almacenamiento */ }
   }
   return { ...r, loteId };
@@ -148,7 +155,62 @@ export function marcarEnviado(progIds, consecutivo, banco = 'BCR') {
   for (const id of progIds) { const r = anotar('envio:' + id, v); if (r.error) return r; }
   return { ok: true };
 }
+/**
+ * 1.41.0: marca como enviadas las líneas de un .txt. Guarda en cada pago la fecha del archivo y lo que se escribió
+ * (descripción, intereses, concepto), para que el archivo y el monto a aplicar sean iguales en cualquier computadora.
+ */
+export function enviarLineas(lineas, { fecha, consecutivo, banco = 'BCR' }) {
+  const v = { por: usuarioActual()?.nombre || '', fecha: new Date().toISOString(), grupo: Sync.nuevoId(), consecutivo: consecutivo || null, banco, fechaPago: fecha };
+  for (const ln of lineas) {
+    for (const [i, { p }] of ln.items.entries()) {
+      const r = anotar('envio:' + p.id, { ...v, desc: ln.descripcion, extra: i ? 0 : round2(ln.extra || 0), ...(banco === 'BCT' ? { conc: ln.concepto } : {}) });
+      if (r.error) return r;
+    }
+    for (const { p, f } of ln.items) delete borradores[claveOriginal(p, f)];
+  }
+  guardarBorradores();
+  return { ok: true };
+}
+const claveOriginal = (p, f) => [f.sociedad, f.moneda, p.fechaPago, f.codigo].join('|');
+function guardarBorradores() { try { localStorage.setItem('cxp-borradores', JSON.stringify(borradores)); } catch { /* sin almacenamiento */ } }
+
+/** Pagos pendientes que todavía no van en ningún archivo ni están en revisión. */
+export const porEnviar = () => programacionesPendientes().map((p) => ({ p, f: factura(p.facturaId) })).filter(({ p, f }) => f && !f.revision && !envioDe(p.id));
+
+/**
+ * 1.41.0: lote con los pagos marcados en «Por aplicar» (de una o varias fechas), una línea por proveedor.
+ * `campos`: { codigo: { extra, descripcion, concepto } } con lo escrito en la ventana; sin campos usa los borradores.
+ */
+export function loteMarcados(progIds, fecha, campos = {}) {
+  const ids = new Set(progIds), todos = porEnviar(), items = todos.filter((x) => ids.has(x.p.id));
+  if (!items.length) return { error: 'No hay pagos marcados' };
+  if (items.length < ids.size) return { error: 'Alguno de los pagos marcados ya se envió, se aplicó o se devolvió. Quite las marcas y vuelva a marcar.' };
+  const f0 = items[0].f;
+  if (items.some(({ f }) => f.sociedad !== f0.sociedad || f.moneda !== f0.moneda)) return { error: 'Solo se pueden pagar juntos pagos de la misma sociedad y moneda' };
+  const lote = { clave: 'marcados', sociedad: f0.sociedad, moneda: f0.moneda, fecha, cuentaDebito: cuentaDebitoDe(f0.sociedad, f0.moneda) };
+  const porProv = new Map();
+  for (const x of items) { if (!porProv.has(x.f.codigo)) porProv.set(x.f.codigo, []); porProv.get(x.f.codigo).push(x); }
+  lote.lineas = [...porProv].map(([codigo, its]) => {
+    const ln = completarLinea(lote, { codigo, items: its }), c = campos[codigo];
+    const previos = [...new Set(its.map(({ p, f }) => claveOriginal(p, f)))].map((k) => borradores[k]).filter(Boolean);
+    const extra = round2(c ? c.extra || 0 : previos.reduce((t, b) => t + (b.extra || 0), 0));
+    const sugerida = sugerirDescripcion(ln.prov, its, extra);
+    // Descripción ya escrita en el grupo: se respeta si va ese mismo proveedor completo (si no, nombraría otras facturas).
+    const k0 = claveOriginal(its[0].p, its[0].f), suyos = todos.filter((x) => claveOriginal(x.p, x.f) === k0);
+    const escrita = c ? c.descripcion : suyos.length === its.length && suyos.every((x) => ids.has(x.p.id)) ? borradores[k0]?.descripcion : '';
+    return { ...ln, extra, total: round2(ln.facturas + extra), sugerida, descripcion: String(escrita || '').trim() || sugerida, concepto: String((c ? c.concepto : previos.find((b) => b.concepto)?.concepto) || '').trim() || ln.concepto };
+  });
+  lote.total = round2(lote.lineas.reduce((t, x) => t + x.total, 0));
+  return lote;
+}
+
 export function volverPendiente(progIds) {
+  // Los intereses que iban en el archivo vuelven a la casilla del grupo original.
+  for (const id of progIds) {
+    const e = envioDe(id), p = datos().programaciones[id], f = p && factura(p.facturaId);
+    if (f && e?.extra > 0) { const k = claveOriginal(p, f); borradores[k] = { ...(borradores[k] || {}), extra: round2((borradores[k]?.extra || 0) + e.extra) }; }
+  }
+  guardarBorradores();
   for (const id of progIds) { const r = anotar('envio:' + id, ''); if (r.error) return r; }
   return { ok: true };
 }

@@ -1205,3 +1205,40 @@ html { scroll-padding-top: 64px; }
   .tp-tabla th:last-child, .tp-tabla td:last-child { padding-right: 2px; }
   .tp-tabla tfoot td { font-size: 13.5px; }
 }
+
+/* 1.41.0: Por aplicar: filtro, pagos marcados y ventana del archivo */
+.ap-ver { flex-direction: row; flex-wrap: wrap; gap: 10px 28px; align-items: center; margin-bottom: 16px; }
+.ap-ver .fila-chips { align-items: center; }
+.ap-ver .lbl { font-size: 12.5px; font-weight: 700; color: var(--tenue); margin-right: 4px; }
+.ap-viejo { display: inline-block; background: #FEF3C7; color: #92400E; border-radius: 10px; padding: 1px 8px; font-size: 11.5px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+.ap-bloq { margin: 0; padding: 0 18px 10px; font-size: 13px; color: var(--tenue); }
+.lote-b label.ap-ck { display: inline-flex !important; flex-direction: row !important; align-items: center; gap: 8px; margin: 0; font: inherit; color: inherit; cursor: pointer; }
+.lote-b label.ap-ck input { width: 18px; min-width: 0; height: 18px; min-height: 0; flex: none; margin: 0; cursor: pointer; }
+.lote-b .facts label.ap-ck input { width: 16px; height: 16px; }
+.lote-b label.ap-ck:has(input:disabled) { cursor: not-allowed; }
+.lote-b tr.marcada td, .lote-b tr.marcada + tr.fila-sub td { background: #EAF1FB; }
+.ap-fecha-hoy b { color: #166534; }
+.ap-marcados { display: block; }
+dialog:has(.ap-marcados) { width: min(900px, 96vw); max-width: 96vw; }
+.am-cab { display: flex; flex-wrap: wrap; gap: 14px 26px; align-items: flex-start; margin-bottom: 14px; }
+.am-cab > label input[name="consecutivo"] { width: 90px; }
+.am-banco .lbl { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 600; }
+.am-banco .seg label { flex-direction: row; align-items: center; gap: 6px; padding: 0 14px; min-height: 40px; margin: 0; cursor: pointer; font-weight: 700; }
+.am-banco .seg label:has(input:checked) { background: var(--azul); color: #fff; }
+.am-banco .seg input { margin: 0; }
+.am-prov { border: 1px solid var(--borde); border-radius: 10px; padding: 10px 13px; margin-bottom: 9px; }
+.am-prov-cab { display: flex; justify-content: space-between; gap: 12px; }
+.am-prov .sub-fila { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 8px; }
+.am-prov .sub-campo { display: inline-flex; flex-direction: row !important; align-items: center; gap: 8px; margin: 0; font-weight: 400; }
+.am-prov .sub-campo .lb { font-size: 10.5px; font-weight: 700; color: var(--tenue); text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+.am-prov .sub-campo input { min-width: 0; }
+.am-prov .sub-campo input.mini { width: 100px; text-align: right; }
+.am-prov .sub-ancho { flex: 1 1 260px; }
+.am-prov .sub-ancho input { width: 100%; }
+.ap-marcados [hidden] { display: none !important; }
+.am-pie { align-items: center; margin-top: 12px; }
+.am-total { font-size: 18px; margin-right: auto; }
+@media (max-width: 760px) {
+  .am-prov .sub-campo { width: 100%; justify-content: space-between; }
+  .am-total { width: 100%; }
+}

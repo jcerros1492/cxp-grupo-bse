@@ -31,6 +31,8 @@ const ui = {
   provDrop: null,
   forma: {},      // Por aplicar: 'banco' | 'manual' por proveedor de cada lote
   adj: {},        // archivos elegidos para adjuntar, antes de subirlos
+  apVer: { soc: '', mon: '' }, // Por aplicar: filtro
+  apSel: new Set(),            // Por aplicar: pagos marcados (id de la programación)
   apAbierto: {},  // Aplicados recientemente: lotes desplegados
 };
 
@@ -627,6 +629,10 @@ function dialogoDevolverRevision(id) {
 
 function vistaAplicar() {
   const lotes = S.lotesPendientes();
+  const A = ui.apVer, visibles = lotes.filter((l) => (!A.soc || l.sociedad === A.soc) && (!A.mon || l.moneda === A.mon));
+  // Se quitan las marcas de lo que ya no se puede enviar (aplicado, devuelto, enviado, pasado a Manual u oculto por el filtro).
+  const sirven = new Set(visibles.flatMap((l) => { const x = partesLote(l); return x.banco.flatMap((ln) => ln.items.map(({ p }) => p.id)); }));
+  for (const id of [...ui.apSel]) if (!sirven.has(id)) ui.apSel.delete(id);
   const todosAplicados = S.lotesAplicados();
   const faltan = todosAplicados.filter((l) => !S.contaDe(l));
   const filtro = ui.apFiltro || 'faltan';
@@ -661,7 +667,8 @@ function vistaAplicar() {
   </div>
   ${totalesProgramado('Total por aplicar')}
   ${seccionRevisar()}
-  ${lotes.length ? lotes.map(tarjetaLote).join('') : `<p class="vacio grande">No hay pagos programados pendientes. Cuando Norman programe pagos, aparecerán aquí.</p>`}
+  ${lotes.length ? filtroAplicar(lotes, visibles) : ''}
+  ${lotes.length ? visibles.map(tarjetaLote).join('') || '<p class="vacio">No hay pagos por aplicar de esa sociedad y moneda.</p>' : `<p class="vacio grande">No hay pagos programados pendientes. Cuando Norman programe pagos, aparecerán aquí.</p>`}
 
   ${todosAplicados.length ? `<section class="bloque aplicados">
     <h2>Aplicados recientemente</h2>
@@ -674,7 +681,118 @@ function vistaAplicar() {
     </div>
     ${hechos.length ? hechos.map(tarjetaAplicado).join('') : `<p class="vacio">${filtro === 'faltan' ? '✓ Todo lo aplicado ya está registrado en el sistema contable.' : 'No hay pagos aplicados.'}</p>`}
     ${filtro !== 'faltan' && lista.length > hechos.length ? `<button class="btn" data-act="ap-mas">Ver más (${lista.length - hechos.length} más)</button>` : ''}
-  </section>` : ''}`;
+  </section>` : ''}
+  ${barraMarcados()}`;
+}
+
+// ---------------------------------------------------------------- Por aplicar: filtro y pagos marcados (1.41.0)
+
+/** Días que hace que pasó la fecha (0 si es hoy o futura). */
+const diasPasados = (iso) => Math.max(0, Math.round((Date.parse(hoyISO() + 'T12:00:00') - Date.parse(iso + 'T12:00:00')) / 864e5) || 0);
+/** Fecha que lleva el .txt: la del grupo, o la de hoy si la del grupo ya pasó. */
+const fechaTxt = (l) => (l.fecha < hoyISO() ? hoyISO() : l.fecha);
+const marcados = () => (ui.apSel.size ? S.porEnviar().filter(({ p }) => ui.apSel.has(p.id)) : []);
+
+function filtroAplicar(lotes, visibles) {
+  const A = ui.apVer, tot = ['CRC', 'USD'].map((m) => { const t = round2(visibles.filter((l) => l.moneda === m).reduce((a, l) => a + partesLote(l).pendientes.concat(partesLote(l).enviadas.map((x) => x.ln)).reduce((b, x) => b + x.total, 0), 0)); return t ? money(t, m) : ''; }).filter(Boolean).join(' · ');
+  return `<div class="filtros ap-ver">
+    <div class="fila-chips" role="group" aria-label="Sociedad"><span class="lbl">Sociedad</span>${chip('av-soc', '', A.soc, 'Todas')}${sociedadesOrdenadas().map((k) => chip('av-soc', k, A.soc, esc(S.nombreSociedad(k)))).join('')}</div>
+    <div class="fila-chips" role="group" aria-label="Moneda"><span class="lbl">Moneda</span>${chip('av-mon', '', A.mon, 'Ambas')}${chip('av-mon', 'CRC', A.mon, 'Colones')}${chip('av-mon', 'USD', A.mon, 'Dólares')}
+      ${A.soc || A.mon ? `<span class="sub">${visibles.length} de ${lotes.length} grupos${tot ? ' · <b>' + tot + '</b>' : ''}</span>` : ''}</div>
+  </div>`;
+}
+
+function barraMarcados() {
+  const M = marcados();
+  if (!M.length) return '';
+  const { f } = M[0], total = round2(M.reduce((t, x) => t + x.p.monto, 0)), nProv = new Set(M.map((x) => x.f.codigo)).size;
+  return `<div class="barra-envio barra-varias"><div class="barra-interior">
+    <div class="resumen-sel"><b>${M.length} ${M.length === 1 ? 'factura marcada' : 'facturas marcadas'}</b> · ${nProv} ${nProv === 1 ? 'proveedor' : 'proveedores'} · ${esc(S.nombreSociedad(f.sociedad))} · ${MONEDAS[f.moneda].nombre} · <b>${money(total, f.moneda)}</b></div>
+    <button class="btn" data-act="ap-sel-quitar">Quitar marcas</button>
+    <button class="btn primario" data-act="ap-sel-txt">Generar .txt con fecha de hoy (${fmtFecha(hoyISO())})</button>
+  </div></div>`;
+}
+
+function dialogoMarcados() {
+  const l = S.loteMarcados([...ui.apSel], hoyISO());
+  if (l.error) { avisar(l.error, 'error'); render(); return; }
+  const nFact = l.lineas.reduce((t, x) => t + x.items.length, 0), conBCT = S.esBeneficiadora(l.sociedad);
+  abrirDialogo(`<header class="dlg-cab"><div><h2>Generar archivo del banco</h2>
+      <p class="sub">${esc(S.nombreSociedad(l.sociedad))} · ${MONEDAS[l.moneda].nombre} · ${nFact} ${nFact === 1 ? 'factura' : 'facturas'} · ${l.lineas.length} ${l.lineas.length === 1 ? 'proveedor' : 'proveedores'}</p></div>
+      <button class="btn-cerrar" data-act="cerrar" aria-label="Cerrar">×</button></header>
+    <form class="dlg-cuerpo ap-marcados" data-form="ap-marcados">
+      <div class="am-cab">
+        <label>Fecha del pago (va en el .txt) <input type="date" name="fecha" value="${hoyISO()}" min="${hoyISO()}" required></label>
+        ${conBCT ? `<div class="am-banco"><span class="lbl">Banco</span><span class="seg" role="radiogroup" aria-label="Banco"><label><input type="radio" name="bancoArchivo" value="BCR" checked data-in="am"> BCR</label><label><input type="radio" name="bancoArchivo" value="BCT" data-in="am"> BCT</label></span></div>` : ''}
+        <label class="am-bcr">Consecutivo <input type="text" name="consecutivo" inputmode="numeric" maxlength="3" value="${S.siguienteConsecutivo(l.sociedad)}">
+          <span class="sub">Último usado: ${S.bancoSoc(l.sociedad).ultimo ? c3(S.bancoSoc(l.sociedad).ultimo) : '—'}</span></label>
+      </div>
+      ${l.lineas.map((ln) => `<div class="am-prov" data-cod="${esc(ln.codigo)}">
+        <div class="am-prov-cab"><b>${esc(ln.prov.nombre)}</b><b class="am-tot">${money(ln.total, l.moneda)}</b></div>
+        <div class="sub">${ln.items.map(({ p, f }) => `${esc(f.documento)}: ${money(p.monto, f.moneda)}${p.fechaPago !== hoyISO() ? ` <span class="ap-viejo">${p.fechaPago < hoyISO() ? 'era' : 'es'} del ${fmtFecha(p.fechaPago).slice(0, 5)}</span>` : ''}`).join(' · ')}</div>
+        <div class="sub-fila"><span class="sub-campo"><span class="lb">IBAN</span>${ln.iban ? `<span class="mono">${fmtIBAN(ln.iban)}</span>` : '<span class="malo">sin IBAN</span>'}</span>
+          <label class="sub-campo"><span class="lb">Intereses / otros</span><input class="mini" type="text" inputmode="decimal" data-monto name="ext_${esc(ln.codigo)}" value="${ln.extra ? fmtNum(ln.extra) : ''}" placeholder="0,00" data-in="am"></label>
+          <label class="sub-campo sub-ancho"><span class="lb">Descripción</span><input type="text" name="desc_${esc(ln.codigo)}" value="${esc(ln.descripcion)}" data-auto="${ln.descripcion === ln.sugerida ? 1 : ''}" data-in="am-desc"></label>
+          ${conBCT ? `<label class="sub-campo sub-ancho am-bct" hidden><span class="lb">Concepto</span><input type="text" name="conc_${esc(ln.codigo)}" value="${esc(ln.concepto || '')}"></label>` : ''}</div></div>`).join('')}
+      <div class="aviso" id="am-prob" hidden></div>
+      <pre class="txt" id="am-txt" hidden></pre>
+      <div class="acciones-fila am-pie"><b class="am-total">Total <span id="am-total">${money(l.total, l.moneda)}</span></b>
+        <button class="btn" type="button" data-act="cerrar">Cancelar</button>
+        <button class="btn" type="button" data-act="am-ver">Ver contenido</button>
+        <button class="btn primario" type="submit">Descargar archivo para el banco (.txt)</button></div>
+    </form>`);
+  pintarMarcados();
+}
+
+/** Lote de la ventana con lo que hay escrito en este momento. */
+function leerMarcados() {
+  const form = document.querySelector('form[data-form="ap-marcados"]');
+  if (!form) return null;
+  const campos = {}, bct = form.bancoArchivo?.value === 'BCT';
+  for (const d of form.querySelectorAll('.am-prov')) {
+    const c = d.dataset.cod, x = form.elements['ext_' + c].value.trim(), desc = form.elements['desc_' + c], n = x ? parseMonto(x) : 0;
+    if (!(n >= 0)) return { form, bct, l: { error: 'Monto de intereses inválido' } };
+    campos[c] = { extra: round2(n), descripcion: desc.dataset.auto ? '' : desc.value, concepto: form.elements['conc_' + c]?.value };
+  }
+  return { form, bct, l: S.loteMarcados([...ui.apSel], form.fecha.value, campos) };
+}
+
+/** Actualiza totales, descripciones sugeridas y avisos sin redibujar la ventana. */
+function pintarMarcados() {
+  const r = leerMarcados();
+  if (!r) return;
+  const { form, bct, l } = r, prob = l.error ? [l.error] : bct ? problemasBCT(l) : S.problemasLote(l);
+  for (const ln of l.lineas || []) {
+    form.querySelector(`.am-prov[data-cod="${CSS.escape(String(ln.codigo))}"] .am-tot`).textContent = money(ln.total, l.moneda);
+    const d = form.elements['desc_' + ln.codigo];
+    if (d.dataset.auto) d.value = ln.sugerida;
+  }
+  if (!l.error) document.getElementById('am-total').textContent = money(l.total, l.moneda);
+  form.querySelectorAll('.am-bct').forEach((x) => { x.hidden = !bct; });
+  form.querySelectorAll('.am-bcr').forEach((x) => { x.hidden = bct; });
+  const $p = document.getElementById('am-prob');
+  $p.hidden = !prob.length;
+  $p.innerHTML = prob.length ? `<strong>Para generar el archivo falta:</strong><ul>${prob.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
+  form.querySelector('[type=submit]').disabled = prob.length > 0;
+  form.querySelector('[data-act="am-ver"]').disabled = prob.length > 0;
+  document.getElementById('am-txt').hidden = true;
+}
+
+function enviarMarcados() {
+  const r = leerMarcados();
+  if (!r) return;
+  const { form, bct, l } = r;
+  if (l.error) { avisar(l.error, 'error'); return; }
+  if (!l.fecha || l.fecha < hoyISO()) { avisar('La fecha del pago debe ser hoy o una fecha futura', 'error'); form.fecha.focus(); return; }
+  const prob = bct ? problemasBCT(l) : S.problemasLote(l);
+  if (prob.length) { avisar(prob.join(' '), 'error'); return; }
+  const n = bct ? null : leerConsecutivo(form.consecutivo);
+  if (!bct && !n) return;
+  const nFact = l.lineas.reduce((t, x) => t + x.items.length, 0);
+  try { if (bct) descargarBCT(l, `_${nFact}FACT`); else descargarTxt(l, n); } catch (err) { avisar(err.message, 'error'); return; }
+  if (!resultado(S.enviarLineas(l.lineas, { fecha: l.fecha, consecutivo: n, banco: bct ? 'BCT' : 'BCR' }), `Archivo descargado con fecha ${fmtFecha(l.fecha)}${n ? ` (consecutivo ${c3(n)})` : ''} · quedó «Enviado al banco · esperando comprobante»`)) return;
+  ui.apSel.clear();
+  cerrarDialogo(); render();
 }
 
 // 1.36.0: lo que Norman ya programó y todavía no se ha aplicado (incluye lo enviado al banco esperando comprobante),
@@ -720,7 +838,14 @@ function partesLote(l, grupo) {
   const pendientes = [], porGrupo = new Map();
   const parte = (ln, items, conExtra) => {
     const facturas = round2(items.reduce((t, x) => t + x.p.monto, 0)), extra = conExtra ? ln.extra : 0;
-    return { ...ln, items, facturas, extra, total: round2(facturas + extra) };
+    return { ...ln, items, facturas, extra, total: round2(facturas + extra), descripcion: ln.descripcion === ln.sugerida ? S.sugerirDescripcion(ln.prov, items, extra) : ln.descripcion };
+  };
+  // 1.41.0: los archivos nuevos guardan lo que se escribió (descripción, intereses, concepto) junto con el envío.
+  const enviada = (ln, items) => {
+    const es = items.map((x) => S.envioDe(x.p.id)), e = es.find((x) => x.desc != null);
+    if (!e) return items.length === ln.items.length ? ln : parte(ln, items, false);
+    const facturas = round2(items.reduce((t, x) => t + x.p.monto, 0)), extra = round2(es.reduce((t, x) => t + (x.extra || 0), 0));
+    return { ...ln, enviada: true, items, facturas, extra, total: round2(facturas + extra), descripcion: e.desc, concepto: e.conc || ln.concepto };
   };
   for (const ln of l.lineas) {
     const resto = [], grupos = new Map();
@@ -733,7 +858,7 @@ function partesLote(l, grupo) {
     }
     for (const [g, { e, items }] of grupos) {
       if (!porGrupo.has(g)) porGrupo.set(g, { grupo: g, e, lineas: [] });
-      porGrupo.get(g).lineas.push(items.length === ln.items.length ? ln : parte(ln, items, false));
+      porGrupo.get(g).lineas.push(enviada(ln, items));
     }
     if (resto.length) pendientes.push(resto.length === ln.items.length ? ln : parte(ln, resto, true));
   }
@@ -748,20 +873,23 @@ function tarjetaLote(l) {
   const { envios, pendientes, banco, forma } = partesLote(l);
   const nFact = l.lineas.reduce((s, x) => s + x.items.length, 0);
   const id = encodeURIComponent(l.clave);
-  const subBanco = S.subLote(l, banco.map((x) => x.codigo));
+  const suma = (lns) => round2(lns.reduce((t, x) => t + x.total, 0));
+  const subBanco = { ...l, lineas: banco, total: suma(banco) };
+  const viejo = pendientes.length ? diasPasados(l.fecha) : 0, M = marcados(), bloqueado = M.length > 0 && (M[0].f.sociedad !== l.sociedad || M[0].f.moneda !== l.moneda);
   const conBCT = S.esBeneficiadora(l.sociedad), bct = bancoDe(l) === 'BCT';
   const problemas = banco.length ? (bct ? problemasBCT(subBanco) : S.problemasLote(subBanco)) : [];
-  const facts = (ln, conDevolver) => ln.items.map(({ p, f }) => `<div>${esc(f.documento)}: ${money(p.monto, f.moneda)}${p.monto < S.saldo(f) - 0.004 ? ' <span class="tag-abono">abono</span>' : ''}
-      ${conDevolver ? `<button class="btn-link" data-act="a-devolver" data-v="${p.id}" title="Devolver a Norman">devolver</button>` : ''}</div>`).join('');
+  const facts = (ln, conCk) => ln.items.map(({ p, f }) => `<div>${conCk ? `<label class="ap-ck"><input type="checkbox" data-in="ap-sel" data-v="${p.id}" ${ui.apSel.has(p.id) ? 'checked' : ''} ${bloqueado ? 'disabled' : ''} aria-label="Marcar la factura ${esc(f.documento)}"> ` : ''}${esc(f.documento)}: ${money(p.monto, f.moneda)}${p.monto < S.saldo(f) - 0.004 ? ' <span class="tag-abono">abono</span>' : ''}${conCk ? '</label>' : ''}
+      ${`<button class="btn-link" data-act="a-devolver" data-v="${p.id}" title="Devolver a Norman">devolver</button>`}</div>`).join('');
   return `<section class="lote">
     <header class="lote-cab">
       <div>
-        <span class="eyebrow">Pagar el ${fmtFecha(l.fecha)}</span>
+        <span class="eyebrow">Pagar el ${fmtFecha(l.fecha)}</span>${viejo > 0 ? ` <span class="ap-viejo">hace ${viejo} ${viejo === 1 ? 'día' : 'días'}</span>` : ''}
         <h2>${esc(S.nombreSociedad(l.sociedad))} · ${MONEDAS[l.moneda].nombre}</h2>
-        <span class="sub">${l.lineas.length} ${l.lineas.length === 1 ? 'proveedor' : 'proveedores'} · ${nFact} facturas · debita ${l.cuentaDebito ? `<span class="mono">${fmtIBAN(l.cuentaDebito)}</span>` : '<em>cuenta sin configurar</em>'}</span>
+        <span class="sub">${l.lineas.length} ${l.lineas.length === 1 ? 'proveedor' : 'proveedores'} · ${nFact} ${nFact === 1 ? 'factura' : 'facturas'} · debita ${l.cuentaDebito ? `<span class="mono">${fmtIBAN(l.cuentaDebito)}</span>` : '<em>cuenta sin configurar</em>'}</span>
       </div>
-      <div class="lote-total">${money(l.total, l.moneda)}</div>
+      <div class="lote-total">${money(round2(suma(pendientes) + envios.reduce((t, x) => t + suma(x.lineas), 0)), l.moneda)}</div>
     </header>
+    ${pendientes.length && bloqueado ? `<p class="ap-bloq">🔒 Aquí no se puede marcar: ya está marcando <b>${esc(S.nombreSociedad(M[0].f.sociedad))} · ${MONEDAS[M[0].f.moneda].nombre}</b>.</p>` : ''}
     ${pendientes.length ? `
     <div class="tabla-scroll"><table class="tabla lote-tabla lote-b">
       <thead><tr><th>Proveedor</th><th>Facturas</th><th class="num">Total</th><th>¿Cómo se paga?</th></tr></thead>
@@ -779,9 +907,10 @@ function tarjetaLote(l) {
             <label class="sub-campo sub-ancho"><span class="lb">Descripción</span><input type="text" value="${esc(ln.descripcion)}" data-in="a-desc" data-lote="${id}" data-v="${esc(ln.codigo)}" aria-label="Descripción para ${esc(ln.prov.nombre)}"></label>
             ${bct ? `<label class="sub-campo sub-ancho"><span class="lb">Concepto</span><input type="text" value="${esc(ln.concepto)}" data-in="a-concepto" data-lote="${id}" data-v="${esc(ln.codigo)}" aria-label="Concepto BCT para ${esc(ln.prov.nombre)}"></label>
               ${BCT.faltaBCT(ln).length ? `<span class="malo chico-txt">Falta ${BCT.faltaBCT(ln).join(', ')} · <button type="button" class="btn-link" data-act="pv-abrir" data-v="${esc(ln.codigo)}">completar</button></span>` : ''}` : ''}`;
-        return `<tr class="fila-prov ${fm === 'manual' ? 'fila-manual' : ''}">
-        <td data-label="Proveedor"><strong>${esc(ln.prov.nombre)}</strong></td>
-        <td class="facts" data-label="Facturas">${facts(ln, true)}</td>
+        const nSel = ln.items.filter(({ p }) => ui.apSel.has(p.id)).length;
+        return `<tr class="fila-prov ${fm === 'manual' ? 'fila-manual' : ''} ${nSel ? 'marcada' : ''}">
+        <td data-label="Proveedor">${fm === 'manual' ? `<strong>${esc(ln.prov.nombre)}</strong>` : `<label class="ap-ck"><input type="checkbox" data-in="ap-sel-prov" data-v="${ln.items.map(({ p }) => p.id).join(',')}" ${nSel === ln.items.length ? 'checked' : ''} ${nSel && nSel < ln.items.length ? 'data-parcial' : ''} ${bloqueado ? 'disabled' : ''} aria-label="Marcar ${esc(ln.prov.nombre)}"> <strong>${esc(ln.prov.nombre)}</strong></label>`}</td>
+        <td class="facts" data-label="Facturas">${facts(ln, fm !== 'manual')}</td>
         <td class="num" data-label="Total"><strong>${money(ln.total, l.moneda)}</strong></td>
         <td class="forma-celda" data-label="¿Cómo se paga?">
           <span class="seg" role="group" aria-label="Cómo se paga ${esc(ln.prov.nombre)}">
@@ -800,6 +929,7 @@ function tarjetaLote(l) {
         <span class="sub consec-ayuda" id="consec-ayuda-${id}">Último usado en ${esc(S.nombreSociedad(l.sociedad))}: ${S.bancoSoc(l.sociedad).ultimo ? c3(S.bancoSoc(l.sociedad).ultimo) : '—'}</span>` : ''}
         <button class="btn" data-act="a-ver-txt" data-v="${id}" ${!banco.length || problemas.length ? 'disabled' : ''}>Ver contenido</button>
         <button class="btn oscuro" data-act="a-txt" data-v="${id}" ${!banco.length || problemas.length ? 'disabled' : ''}>${bct ? 'Descargar archivo para el BCT (.txt)' : 'Descargar archivo para el banco (.txt)'}</button>
+        ${viejo > 0 && banco.length ? `<span class="sub ap-fecha-hoy">El archivo sale con la fecha de hoy: <b>${fmtFecha(fechaTxt(l))}</b></span>` : ''}
       </div>
     </div>` : ''}
     ${envios.map(({ grupo, e, lineas }) => {
@@ -3275,6 +3405,7 @@ function etiquetarTablas(raiz = document) {
 function despuesDeRender(ruta) {
   etiquetarTablas($app);
   if (ruta === 'programar') actualizarBarra();
+  if (ruta === 'aplicar') $app.querySelectorAll('[data-in="ap-sel-prov"]').forEach((x) => { x.indeterminate = x.hasAttribute('data-parcial'); });
   if (ruta === 'reportes') ajustarCifras();
   if (ruta === 'recibidas') cargarRecibidas();
   if (ruta === 'reportes') { const f = document.querySelector('[data-in="r-provfiltro"]'); if (f?.value) f.dispatchEvent(new Event('input', { bubbles: true })); }
@@ -3485,13 +3616,13 @@ const acciones = {
     const l = loteDe(v);
     if (!l) return;
     const { banco } = partesLote(l);
-    const sub = { ...l, lineas: banco, total: round2(banco.reduce((t, x) => t + x.total, 0)) };
+    const sub = { ...l, fecha: fechaTxt(l), lineas: banco, total: round2(banco.reduce((t, x) => t + x.total, 0)) };
     if (bancoDe(l) === 'BCT') {
       const prob = problemasBCT(sub);
       if (prob.length) { avisar(prob.join(' '), 'error'); return; }
       try {
         descargarBCT(sub);
-        if (resultado(S.marcarEnviado(banco.flatMap((ln) => ln.items.map(({ p }) => p.id)), null, 'BCT'), 'Archivo para el BCT descargado · quedó «Enviado al banco · esperando comprobante»')) render();
+        if (resultado(S.enviarLineas(banco, { fecha: sub.fecha, banco: 'BCT' }), 'Archivo para el BCT descargado · quedó «Enviado al banco · esperando comprobante»')) render();
       } catch (err) { avisar(err.message, 'error'); }
       return;
     }
@@ -3501,8 +3632,8 @@ const acciones = {
       const n = leerConsecutivo(document.getElementById('consec-' + v));
       if (!n) return;
       descargarTxt(sub, n);
-      const r = S.marcarEnviado(banco.flatMap((ln) => ln.items.map(({ p }) => p.id)), n);
-      if (resultado(r, `Archivo descargado (consecutivo ${c3(n)}) · quedó «Enviado al banco · esperando comprobante»`)) render();
+      const r = S.enviarLineas(banco, { fecha: sub.fecha, consecutivo: n });
+      if (resultado(r, `Archivo descargado con fecha ${fmtFecha(sub.fecha)} (consecutivo ${c3(n)}) · quedó «Enviado al banco · esperando comprobante»`)) render();
     } catch (err) { avisar(err.message, 'error'); }
   },
   'a-txt-otra': (v, el) => {
@@ -3524,8 +3655,9 @@ const acciones = {
     const n = S.siguienteConsecutivo(l.sociedad);
     if (!confirm(`Se generará el mismo archivo con el consecutivo ${c3(n)}${e0?.consecutivo ? ` (en lugar del ${c3(e0.consecutivo)})` : ''}.\n\nÚselo solo si el banco rechazó el archivo por consecutivo repetido. ¿Continuar?`)) return;
     try {
-      descargarTxt({ ...l, lineas: enviadas.map((x) => x.ln) }, n);
-      if (resultado(S.marcarEnviado(enviadas.flatMap(({ ln }) => ln.items.map(({ p }) => p.id)), n), `Archivo descargado con el consecutivo ${c3(n)}`)) render();
+      const lineas = enviadas.map((x) => x.ln), fecha = fechaTxt(l);
+      descargarTxt({ ...l, fecha, lineas }, n);
+      if (resultado(S.enviarLineas(lineas, { fecha, consecutivo: n }), `Archivo descargado con el consecutivo ${c3(n)}`)) render();
     } catch (err) { avisar(err.message, 'error'); }
   },
   'a-volver': (v, el) => {
@@ -3544,7 +3676,7 @@ const acciones = {
           <div class="dlg-cuerpo"><pre class="txt">${esc(BCT.archivoBCT(lineasBCT({ ...l, lineas: banco })).texto)}</pre></div>`);
         return;
       }
-      const txt = textoArchivo({ ...l, lineas: banco }, Number(document.getElementById('consec-' + v)?.value) || S.siguienteConsecutivo(l.sociedad));
+      const txt = textoArchivo({ ...l, fecha: fechaTxt(l), lineas: banco }, Number(document.getElementById('consec-' + v)?.value) || S.siguienteConsecutivo(l.sociedad));
       abrirDialogo(`<header class="dlg-cab"><h2>Contenido del archivo</h2><button class="btn-cerrar" data-act="cerrar" aria-label="Cerrar">×</button></header>
         <div class="dlg-cuerpo"><pre class="txt">${esc(txt.replace(/ +\r\n/g, '\r\n'))}</pre><p class="sub">Los espacios al final de cada línea no se muestran; el archivo descargado sí los lleva (214 caracteres por línea).</p></div>`);
     } catch (err) { avisar(err.message, 'error'); }
@@ -3581,6 +3713,19 @@ const acciones = {
     delete ui.forma[k];
     render();
     adjuntarDespues('man|' + k, `${limpioArchivo(ln.prov.nombre).slice(0, 40)} ${comp}`, (a) => S.guardarDocLinea(r.loteId, codigo, { archivo: a }));
+  },
+  'av-soc': (v) => { ui.apVer.soc = v; render(); },
+  'av-mon': (v) => { ui.apVer.mon = v; render(); },
+  'ap-sel-quitar': () => { ui.apSel.clear(); render(); },
+  'ap-sel-txt': () => dialogoMarcados(),
+  'am-ver': () => {
+    const r = leerMarcados(), $t = document.getElementById('am-txt');
+    if (!r || r.l.error) return;
+    if (!$t.hidden) { $t.hidden = true; return; }
+    try {
+      $t.textContent = r.bct ? BCT.archivoBCT(lineasBCT(r.l)).texto : textoArchivo(r.l, Number(r.form.consecutivo.value) || S.siguienteConsecutivo(r.l.sociedad)).replace(/ +\r\n/g, '\r\n');
+      $t.hidden = false; $t.scrollIntoView({ block: 'nearest' });
+    } catch (err) { avisar(err.message, 'error'); }
   },
   'ap-toggle': (v) => { ui.apAbierto[v] = !ui.apAbierto[v]; render(); },
   'ap-aviso': async (v) => {
@@ -3766,6 +3911,8 @@ document.addEventListener('input', (e) => {
   const el = e.target, k = el.dataset.in;
   if (el.matches?.('[data-monto]')) formatearCampoMonto(el, e);
   if (!k) return;
+  if (k === 'am') { pintarMarcados(); return; }
+  if (k === 'am-desc') { el.dataset.auto = el.value.trim() ? '' : '1'; return; }
   if (k === 'p-monto') { ui.prog.sel.set(el.dataset.v, el.value); actualizarBarra(); return; }
   if (k === 'iban') { validarCampoIBAN(el); return; }
   if (k === 'r-provfiltro') {
@@ -3943,6 +4090,11 @@ document.addEventListener('change', async (e) => {
   }
   if (k === 'p-prov') { ui.prog.prov = el.value; render(); return; }
   if (k === 'p-orden') { ui.prog.orden = el.value; render(); return; }
+  if (k === 'ap-sel' || k === 'ap-sel-prov') {
+    for (const id of el.dataset.v.split(',')) { if (el.checked) ui.apSel.add(id); else ui.apSel.delete(id); }
+    render(); return;
+  }
+  if (k === 'am') { pintarMarcados(); return; }
   if (k === 'f-sel' || k === 'f-todas') {
     const F = ui.fact;
     const nuevas = k === 'f-sel' ? [S.factura(el.dataset.v)].filter(Boolean)
@@ -4008,6 +4160,7 @@ document.addEventListener('submit', (e) => {
   if (!k) return;
   e.preventDefault();
   const d = Object.fromEntries(new FormData(form));
+  if (k === 'ap-marcados') { enviarMarcados(); return; }
   if (k === 'login') {
     const btn = form.querySelector('button[type=submit]');
     btn.disabled = true;
