@@ -429,10 +429,10 @@ const ESPERAS_OCUPADO = [5000, 15000];
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Llama al servicio; si la hoja está ocupada, espera y reintenta sola antes de dar error. */
-async function api(payload, c = conexion(), ctrl) {
+async function api(payload, c = conexion(), ctrl, espera) {
   for (let intento = 0; ; intento++) {
     let r, err = null;
-    try { r = await api1(payload, c, ctrl); } catch (e) { err = e; }
+    try { r = await api1(payload, c, ctrl, espera); } catch (e) { err = e; }
     const ocupado = err ? esOcupado(err.message) : r && r.ok === false && esOcupado(r.error);
     if (!ocupado) { if (estado.ocupado) { estado.ocupado = false; notificar(); } if (err) throw err; return r; }
     if (intento >= ESPERAS_OCUPADO.length) {
@@ -447,16 +447,18 @@ async function api(payload, c = conexion(), ctrl) {
   }
 }
 
-async function api1(payload, c, ctrl = new AbortController()) {
+async function api1(payload, c, ctrl = new AbortController(), espera = 120000) {
   if (!c) throw new Error('Esta computadora no tiene configurada la conexión con Google Sheets');
   payload = { ...payload, servicio: c.clave };
   const url = c.url;
-  const t = setTimeout(() => ctrl.abort(), 120000);
+  const t = setTimeout(() => ctrl.abort(), espera);
   try {
     // Sin encabezados personalizados: así el navegador no hace una consulta previa (CORS).
     const resp = await fetch(url, { method: 'POST', body: JSON.stringify(payload), signal: ctrl.signal, redirect: 'follow' });
-    if (!resp.ok) throw new Error('El servicio respondió ' + resp.status);
-    const r = await resp.json();
+    if (!resp.ok) throw pasajero('El servicio respondió ' + resp.status);
+    const texto = await resp.text();
+    let r;
+    try { r = JSON.parse(texto); } catch { throw pasajero('Google no respondió bien'); }
     // Si cambiaron la contraseña del servicio, esta computadora debe configurarse de nuevo.
     const guardada = conexion();
     if (r.servicio === false && guardada && guardada.clave === c.clave) {
@@ -468,6 +470,20 @@ async function api1(payload, c, ctrl = new AbortController()) {
     clearTimeout(t);
   }
 }
+
+/**
+ * 1.42.1: a veces Google deja pegada una consulta. En vez de esperarla 2 minutos se suelta y se vuelve a pedir;
+ * cada intento seguido espera un poco más. Repetir un guardado no lo duplica: cada cambio lleva su código único (opId).
+ */
+const ESPERA_CONSULTA = [15000, 30000, 60000];
+const ESPERA_GUARDAR = [45000, 60000, 90000];
+const ESPERA_COMPLETA = [60000, 90000, 120000];
+const FALLOS_AVISO = 3; // intentos seguidos sin respuesta antes de mostrar «No se pudo sincronizar»
+let fallos = 0;
+const esperaDe = (lista) => lista[Math.min(fallos, lista.length - 1)];
+const pasajero = (msg) => Object.assign(new Error(msg), { pasajero: true });
+/** Sin respuesta, conexión cortada o página de error de Google: vale la pena intentar de nuevo. */
+const esPasajero = (e) => !!e && (e.pasajero || e.name === 'AbortError' || e.name === 'TypeError');
 
 let sincronizando = false;
 
@@ -487,7 +503,7 @@ async function enviarAjenos() {
     if (!ops.length) continue;
     try {
       // Solo se envían los cambios; lo nuevo de la hoja llega en la sincronización normal.
-      const r = await api({ accion: 'sync', token: s.token, desde: Date.now() + 864e5, epoca: estado.epoca, ops });
+      const r = await api({ accion: 'sync', token: s.token, desde: Date.now() + 864e5, epoca: estado.epoca, ops }, undefined, undefined, ESPERA_GUARDAR[0]);
       if (!r.ok) { if (r.auth === false) olvidarSesionToken(s.token); continue; }
       const procesadas = new Set((r.resultados || []).map((x) => x.opId));
       for (const x of r.resultados || []) if (!x.ok) avisar(`No se guardó un cambio de ${s.nombre || u}: ${x.error}`, 'error');
@@ -522,7 +538,9 @@ export async function sincronizar() {
   const ctrl = new AbortController();
   if (!enviadas.length && estado.desde) consulta = ctrl;
   try {
-    const r = await api({ accion: 'sync', token, desde: estado.desde, epoca: estado.epoca, ops: enviadas }, undefined, ctrl);
+    const r = await api({ accion: 'sync', token, desde: estado.desde, epoca: estado.epoca, ops: enviadas }, undefined, ctrl,
+      esperaDe(!estado.desde ? ESPERA_COMPLETA : enviadas.length ? ESPERA_GUARDAR : ESPERA_CONSULTA));
+    fallos = 0;
     if (ctrl.soltada) return; // llegó justo al soltarla: la respuesta se descarta y se pide de nuevo con el cambio
     if (!r.ok) {
       if (r.auth === false) {
@@ -539,6 +557,7 @@ export async function sincronizar() {
     if (estado.pendientes.some((op) => !op.hechoPor || op.hechoPor === estado.sesion?.usuario)) programarSync(100);
   } catch (e) {
     if (ctrl.soltada) return;
+    if (navigator.onLine && esPasajero(e) && ++fallos < FALLOS_AVISO) { programarSync(e.name === 'AbortError' ? 300 : 3000); return; } // otro intento sin molestar
     estado.red = navigator.onLine ? 'error' : 'offline';
     estado.error = e.name === 'AbortError' ? 'El servicio tardó demasiado en responder' : e.message;
     if (e.message === MSG_OCUPADO) programarSync(60000); // la hoja sigue ocupada: otro intento en un minuto

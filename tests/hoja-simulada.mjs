@@ -161,6 +161,7 @@ vm.runInContext('configurarInicio()', contexto);
 
 const puerto = Number(process.argv[2] || 8766);
 let cola = Promise.resolve();
+let colgar = { n: 0, despues: false };
 
 http.createServer((req, res) => {
   const cors = { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' };
@@ -169,6 +170,9 @@ http.createServer((req, res) => {
     for (const k of Object.keys(uso)) uso[k] = 0;
     return;
   }
+  // 1.42.1: /colgar/2 = las próximas 2 sincronizaciones no contestan nunca; /colgar-despues/1 = se guarda, pero no contesta.
+  const mc = /^\/colgar(-despues)?\/(\d+)$/.exec(req.url);
+  if (req.method === 'GET' && mc) { colgar = { n: Number(mc[2]), despues: !!mc[1] }; res.writeHead(200, cors).end('{}'); return; }
   if (req.method === 'GET' && req.url === '/probar') {
     res.writeHead(200, cors).end(JSON.stringify(vm.runInContext('probarRapido()', contexto)));
     return;
@@ -191,11 +195,13 @@ http.createServer((req, res) => {
   let cuerpo = '';
   req.on('data', (c) => { cuerpo += c; });
   req.on('end', () => {
+    const pegada = colgar.n > 0 && cuerpo.includes('"accion":"sync"') && colgar.n-- > 0;
+    if (pegada && !colgar.despues) return;
     // Las solicitudes se atienden de una en una, como el bloqueo de Apps Script.
     cola = cola.then(async () => {
       await new Promise((r) => setTimeout(r, Number(process.env.DEMORA) || 150));
       const salida = contexto.doPost({ postData: { contents: cuerpo } });
-      res.writeHead(200, cors).end(salida.texto);
+      if (!pegada) res.writeHead(200, cors).end(salida.texto);
     });
   });
 }).listen(puerto, () => console.log('Hoja simulada en http://localhost:' + puerto));
