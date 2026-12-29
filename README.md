@@ -12,6 +12,7 @@ La versión publicada se ve al pie de cada pantalla. Si no coincide con la últi
 
 | Versión | Cambios |
 |---|---|
+| 1.42.0 | Sincronización más rápida. Apps Script: archivo nuevo `Rapido.gs` (y una línea en `doPost`): si no hay novedades contesta sin abrir la hoja, los PDF van fuera de la fila, se leen solo las pestañas que cambiaron y lo reciente de la bitácora. Página: lo que se guarda sale primero, sin esperar la consulta automática. Funciona también con el servicio anterior mientras se instala. |
 | 1.41.0 | «Por aplicar»: filtro por sociedad y moneda; casillas para marcar un proveedor completo o facturas sueltas, aunque sean de fechas programadas distintas (solo misma sociedad y moneda), y generar un .txt con la fecha de hoy (se puede cambiar) solo para lo marcado; lo demás sigue esperando. Los grupos con fecha pasada muestran «hace N días» y su archivo sale con la fecha de hoy. Los intereses y la descripción de lo enviado al banco ya se ven igual en todas las computadoras. |
 | 1.40.1 | Celular: el cuadro «Total por aplicar · Ver por sociedad» ya no se corta (nombres cortos de las sociedades, letra y espacios menores). Probado en anchos de 360 a 430. En computadora no cambia. |
 | 1.40.0 | Las facturas abren más rápido: al abrir el detalle de una factura, su PDF empieza a traerse de una vez (al tocar «Ver factura» ya viene en camino o listo). En computadora, «Por aplicar» además adelanta en segundo plano hasta 10 PDF de las facturas por aplicar, de uno en uno y esperando si hay cambios guardándose. |

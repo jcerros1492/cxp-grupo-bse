@@ -62,6 +62,18 @@ const libro = {
   getSpreadsheetTimeZone() { return 'America/Costa_Rica'; },
 };
 
+// Medidor (1.42.0): cuánto se lee y escribe en la hoja en cada solicitud. GET /medidor lo entrega y lo pone en cero.
+const uso = { lecturas: 0, celdas: 0, escrituras: 0, abrir: 0, turnos: 0 };
+const _get = Rango.prototype.getValues, _set = Rango.prototype.setValues;
+Rango.prototype.getValues = function () { uso.lecturas++; uso.celdas += this.nr * this.nc; return _get.call(this); };
+Rango.prototype.setValues = function (v) { uso.escrituras++; return _set.call(this, v); };
+const cacheSim = new Map();
+const cacheScript = {
+  get(k) { const c = cacheSim.get(k); if (!c || c.hasta < Date.now()) { cacheSim.delete(k); return null; } return c.v; },
+  put(k, v, seg = 600) { if (typeof v !== 'string' || k.length > 250 || v.length > 1e5) throw new Error('Argumento no válido'); cacheSim.set(k, { v, hasta: Date.now() + seg * 1000 }); },
+  remove(k) { cacheSim.delete(k); },
+};
+
 const propiedades = {};
 // Google Drive simulado en memoria (para los comprobantes adjuntos)
 const archivosDrive = new Map();
@@ -87,8 +99,9 @@ const drive = {
   },
 };
 const contexto = vm.createContext({
-  SpreadsheetApp: { getActive: () => libro, flush() {} },
-  LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+  SpreadsheetApp: { getActive: () => { uso.abrir++; return libro; }, flush() {} },
+  CacheService: { getScriptCache: () => cacheScript },
+  LockService: { getScriptLock: () => ({ waitLock() { uso.turnos++; }, releaseLock() {} }) },
   PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => propiedades[k] ?? null, setProperty: (k, v) => { propiedades[k] = v; } }) },
   ContentService: {
     MimeType: { JSON: 'json' },
@@ -126,6 +139,11 @@ if (process.env.RECIBIDAS === '1') {
     .replace(extra, extra + '\n    var rec = recibidas_(p, usuario); if (rec) return rec;')
     + '\n' + readFileSync(raiz + 'apps-script/Recibidas.gs', 'utf8');
 }
+if (process.env.RAPIDO === '1') {
+  const linea = 'res = manejar_(p);';
+  if (codigoGs.split(linea).length !== 2) throw new Error('No se encontró una sola línea «' + linea + '»');
+  codigoGs = codigoGs.replace(linea, 'res = rapido_(p);') + '\n' + readFileSync(raiz + 'apps-script/Rapido.gs', 'utf8');
+}
 vm.runInContext(codigoGs.replace("'ESCRIBA-AQUI-SU-CONTRASEÑA';", `'${CLAVE_PRUEBA}';`).replace('var MODO_PRUEBAS = true;', `var MODO_PRUEBAS = ${process.env.MODO_PRUEBAS === '1'};`), contexto, { filename: 'Codigo.gs' });
 // Con un .xlsx como segundo argumento, la hoja simulada arranca con ese contenido
 // (como si se hubiera subido a Drive y abierto con Google Sheets).
@@ -146,6 +164,15 @@ let cola = Promise.resolve();
 
 http.createServer((req, res) => {
   const cors = { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' };
+  if (req.method === 'GET' && req.url === '/medidor') {
+    res.writeHead(200, cors).end(JSON.stringify(uso));
+    for (const k of Object.keys(uso)) uso[k] = 0;
+    return;
+  }
+  if (req.method === 'GET' && req.url === '/probar') {
+    res.writeHead(200, cors).end(JSON.stringify(vm.runInContext('probarRapido()', contexto)));
+    return;
+  }
   if (req.method === 'GET' && req.url === '/servicio') {
     res.writeHead(200, cors).end(JSON.stringify(propiedades.CLAVE_SERVICIO));
     return;
@@ -166,7 +193,7 @@ http.createServer((req, res) => {
   req.on('end', () => {
     // Las solicitudes se atienden de una en una, como el bloqueo de Apps Script.
     cola = cola.then(async () => {
-      await new Promise((r) => setTimeout(r, 150));
+      await new Promise((r) => setTimeout(r, Number(process.env.DEMORA) || 150));
       const salida = contexto.doPost({ postData: { contents: cuerpo } });
       res.writeHead(200, cors).end(salida.texto);
     });

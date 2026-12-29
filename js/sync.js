@@ -143,10 +143,13 @@ export function ejecutar(op) {
   estado.pendientes.push(op);
   guardarLocal();
   notificar();
+  // 1.42.0: si en ese momento solo se estaba preguntando «¿hay algo nuevo?», se suelta esa consulta y sale primero el cambio.
+  if (consulta) { consulta.soltada = true; consulta.abort(); }
   programarSync(400);
   return { avisos: r.avisos || [] };
 }
 
+let consulta = null; // consulta automática en camino (sin cambios por guardar)
 let tSync;
 function programarSync(ms) {
   clearTimeout(tSync);
@@ -426,10 +429,10 @@ const ESPERAS_OCUPADO = [5000, 15000];
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Llama al servicio; si la hoja está ocupada, espera y reintenta sola antes de dar error. */
-async function api(payload, c = conexion()) {
+async function api(payload, c = conexion(), ctrl) {
   for (let intento = 0; ; intento++) {
     let r, err = null;
-    try { r = await api1(payload, c); } catch (e) { err = e; }
+    try { r = await api1(payload, c, ctrl); } catch (e) { err = e; }
     const ocupado = err ? esOcupado(err.message) : r && r.ok === false && esOcupado(r.error);
     if (!ocupado) { if (estado.ocupado) { estado.ocupado = false; notificar(); } if (err) throw err; return r; }
     if (intento >= ESPERAS_OCUPADO.length) {
@@ -444,11 +447,10 @@ async function api(payload, c = conexion()) {
   }
 }
 
-async function api1(payload, c) {
+async function api1(payload, c, ctrl = new AbortController()) {
   if (!c) throw new Error('Esta computadora no tiene configurada la conexión con Google Sheets');
   payload = { ...payload, servicio: c.clave };
   const url = c.url;
-  const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 120000);
   try {
     // Sin encabezados personalizados: así el navegador no hace una consulta previa (CORS).
@@ -517,8 +519,11 @@ export async function sincronizar() {
   // La respuesta puede llegar cuando ya se cambió de usuario: solo se toma la sesión si sigue siendo la misma.
   const token = estado.sesion.token;
   const misma = () => !!estado.sesion && estado.sesion.token === token;
+  const ctrl = new AbortController();
+  if (!enviadas.length && estado.desde) consulta = ctrl;
   try {
-    const r = await api({ accion: 'sync', token, desde: estado.desde, epoca: estado.epoca, ops: enviadas });
+    const r = await api({ accion: 'sync', token, desde: estado.desde, epoca: estado.epoca, ops: enviadas }, undefined, ctrl);
+    if (ctrl.soltada) return; // llegó justo al soltarla: la respuesta se descarta y se pide de nuevo con el cambio
     if (!r.ok) {
       if (r.auth === false) {
         olvidarSesionToken(token);
@@ -533,11 +538,14 @@ export async function sincronizar() {
     estado.error = '';
     if (estado.pendientes.some((op) => !op.hechoPor || op.hechoPor === estado.sesion?.usuario)) programarSync(100);
   } catch (e) {
+    if (ctrl.soltada) return;
     estado.red = navigator.onLine ? 'error' : 'offline';
     estado.error = e.name === 'AbortError' ? 'El servicio tardó demasiado en responder' : e.message;
     if (e.message === MSG_OCUPADO) programarSync(60000); // la hoja sigue ocupada: otro intento en un minuto
   } finally {
     sincronizando = false;
+    if (consulta === ctrl) consulta = null;
+    if (ctrl.soltada) programarSync(50);
     if (estado.sesion && !misma()) programarSync(100); // se cambió de usuario mientras tanto: sincronizar ya con el nuevo
     notificar();
   }
@@ -576,7 +584,8 @@ function recibir(r, mismaSesion = true) {
   }
   if (r.usuarios) guardarUsuarios(r.usuarios);
   actualizarModo(r.modoPruebas);
-  recomputar();
+  // 1.42.0: sin novedades no hace falta recalcular todos los datos.
+  if (r.completo || procesadas.size || L.TABLAS.some((t) => r.delta?.[t]?.length)) recomputar();
   guardarLocal();
   mensajes.forEach(([m, t]) => avisar(m, t));
 }
