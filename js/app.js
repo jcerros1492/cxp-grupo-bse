@@ -1863,13 +1863,28 @@ function contextoRecibidas() {
   return { socDeCedula, cedProv, porNombre, idx, provs: S.proveedoresActivos() };
 }
 
+/**
+ * 1.42.3: buscar un proveedor por nombre compara contra toda la lista de proveedores. El resultado depende solo del
+ * nombre y de esa lista, así que se recuerda mientras los proveedores no cambien (antes se repetía en cada clic).
+ */
+const nombresRec = { firma: null, de: new Map() };
+function proveedorPorNombre(nombre, ctx) {
+  if (!ctx.firmaProvs) {
+    ctx.firmaProvs = JSON.stringify(ctx.provs.map((p) => [p.codigo, p.nombre, p.alias]));
+    if (nombresRec.firma !== ctx.firmaProvs) { nombresRec.firma = ctx.firmaProvs; nombresRec.de.clear(); }
+  }
+  const k = String(nombre ?? '');
+  if (!nombresRec.de.has(k)) nombresRec.de.set(k, buscarPorNombre(nombre, ctx.provs)?.codigo || '');
+  return nombresRec.de.get(k);
+}
+
 function infoRecibida(r, ctx) {
   const sociedad = ctx.socDeCedula(r.cedulaReceptor);
   let codigo = ctx.cedProv[r.cedulaEmisor] || '', como = codigo ? 'cedula' : '';
   if (codigo && S.unidoA(codigo)) codigo = S.unidoA(codigo);
   if (!codigo) { codigo = ctx.porNombre.get(nombreClave(r.nombreEmisor)) || ctx.porNombre.get(nombreClave(r.nombreComercial)) || ''; como = codigo ? 'nombre' : ''; }
   // El nombre en otro orden (apellidos primero) o con algo de más: «NATALIA VARGAS ESPINOZA» = «VARGAS ESPINOZA NATALIA».
-  if (!codigo) { codigo = (buscarPorNombre(r.nombreEmisor, ctx.provs) || buscarPorNombre(r.nombreComercial, ctx.provs))?.codigo || ''; como = codigo ? 'nombre' : ''; }
+  if (!codigo) { codigo = proveedorPorNombre(r.nombreEmisor, ctx) || proveedorPorNombre(r.nombreComercial, ctx); como = codigo ? 'nombre' : ''; }
   const documento = numeroDocumento(r.consecutivo);
   const cond = r.condicionManual || (r.condicion === '02' ? 'credito' : r.condicion === '01' ? 'contado' : r.tipo === 'TE' ? 'contado' : 'otra');
   const plazo = Number(r.plazoManual || r.plazo) || (codigo ? Number(S.proveedor(codigo).plazo) || 0 : 0);

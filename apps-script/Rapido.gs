@@ -1,5 +1,5 @@
 // =====================================================================================
-// Cuentas por Pagar · Grupo BSE · SINCRONIZACIÓN RÁPIDA (versión 1.42.0)
+// Cuentas por Pagar · Grupo BSE · SINCRONIZACIÓN RÁPIDA (versión 1.42.2)
 //
 // ARCHIVO NUEVO del proyecto de Apps Script (botón «+» junto a «Archivos» → «Secuencia de
 // comandos», nombre: Rapido). Pegue aquí todo este contenido.
@@ -12,6 +12,7 @@
 //
 // Qué hace:
 //  · Si no hay nada nuevo, contesta sin abrir la hoja y sin hacer fila.
+//  · Todo lo que abre la hoja hace fila (1.42.2): nunca hay dos consultas con la hoja abierta a la vez.
 //  · Los PDF se leen y se suben fuera de la fila.
 //  · Si hay algo nuevo, lee solo las pestañas que cambiaron.
 //  · Los cambios se siguen guardando en fila, uno por uno, con las mismas reglas de siempre.
@@ -33,7 +34,7 @@ function rapido_(p) {
   }
   if (a === 'recibidasLista' && typeof recibidas_ === 'function') {
     var v = rapidoSesion_(p.token);
-    return (v && recibidas_(p, v)) || manejar_(p);
+    return (v && rapidoEnFila_(function () { return recibidas_(p, v); })) || manejar_(p);
   }
   // Estas acciones cambian usuarios, sesiones o todos los datos: se olvida lo recordado antes y después.
   if (a === 'importar' || a === 'salir' || a === 'cambiarContrasena' || a === 'adminUsuarios') {
@@ -61,13 +62,27 @@ function rapidoSesion_(token) {
   if (!token) return null;
   var gen = rapidoGeneracion_(), k = 'cxp:ses:' + token, c = rapidoLeer_(k);
   if (c && c.gen === gen) return c.u;
+  return rapidoEnFila_(function () {
+    var c2 = rapidoLeer_(k); // mientras esperaba el turno, otra consulta del mismo equipo pudo haberla revisado ya
+    return c2 && c2.gen === gen ? c2.u : rapidoBuscarSesion_(token, gen, k);
+  });
+}
+
+/** Espera el turno, hace el trabajo y lo suelta. Lo de adentro no debe pedir otro turno. */
+function rapidoEnFila_(trabajo) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try { return trabajo(); } finally { lock.releaseLock(); }
+}
+
+function rapidoBuscarSesion_(token, gen, k) {
   var libro = SpreadsheetApp.getActive();
-  var ses = rapidoTabla_(libro, 'Sesiones', ['token', 'usuario', 'ultimoUso']);
+  var ses = rapidoTabla_(libro, 'Sesiones', ['token', 'usuario']);
   var usu = rapidoTabla_(libro, 'Usuarios', ['usuario', 'nombre', 'rol', 'activo', 'contrasenaTemporal', 'hash']);
   if (!ses || !usu) return null;
-  var nombre = '', fila = 0;
+  var nombre = '';
   for (var i = 0; i < ses.filas.length; i++) {
-    if (String(ses.filas[i][ses.col.token]) === String(token)) { nombre = String(ses.filas[i][ses.col.usuario]).trim().toLowerCase(); fila = i + 2; break; }
+    if (String(ses.filas[i][ses.col.token]) === String(token)) { nombre = String(ses.filas[i][ses.col.usuario]).trim().toLowerCase(); break; }
   }
   if (!nombre) return null;
   for (var j = 0; j < usu.filas.length; j++) {
@@ -76,7 +91,6 @@ function rapidoSesion_(token) {
     if (!(act === 'TRUE' || act === 'SI' || act === 'SÍ')) return null;
     if (String(f[usu.col.contrasenaTemporal]).trim() || !String(f[usu.col.hash]).trim()) return null; // PIN pendiente: lo decide manejar_
     var u = { usuario: nombre, nombre: String(f[usu.col.nombre]), rol: String(f[usu.col.rol] || 'aplica').toLowerCase(), debeCambiar: false };
-    ses.sh.getRange(fila, ses.col.ultimoUso + 1).setValue(new Date());
     rapidoPoner_(k, { gen: gen, u: u }, RAPIDO_SESION_SEG);
     return u;
   }
@@ -270,7 +284,7 @@ function probarRapido() {
       var tit = sh.getRange(1, 1, 1, ESQUEMA[t].cols.length).getValues()[0];
       ESQUEMA[t].cols.forEach(function (c, i) { if (String(tit[i]).trim() !== c[0]) faltan.push('en la pestaña ' + ESQUEMA[t].hoja + ', la columna ' + (i + 1) + ' debería llamarse ' + c[0]); });
     });
-    if (!rapidoTabla_(libro, 'Sesiones', ['token', 'usuario', 'ultimoUso'])) faltan.push('columnas de la pestaña Sesiones');
+    if (!rapidoTabla_(libro, 'Sesiones', ['token', 'usuario'])) faltan.push('columnas de la pestaña Sesiones');
     if (!rapidoTabla_(libro, 'Usuarios', ['usuario', 'nombre', 'rol', 'activo', 'contrasenaTemporal', 'hash'])) faltan.push('columnas de la pestaña Usuarios');
     var b = libro.getSheetByName('Bitacora');
     if (!b || String(b.getRange(1, 1).getValues()[0][0]).trim() !== 'opId') faltan.push('la pestaña Bitacora');

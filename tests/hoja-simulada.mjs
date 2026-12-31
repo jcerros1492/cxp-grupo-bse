@@ -63,7 +63,8 @@ const libro = {
 };
 
 // Medidor (1.42.0): cuánto se lee y escribe en la hoja en cada solicitud. GET /medidor lo entrega y lo pone en cero.
-const uso = { lecturas: 0, celdas: 0, escrituras: 0, abrir: 0, turnos: 0 };
+const uso = { lecturas: 0, celdas: 0, escrituras: 0, abrir: 0, turnos: 0, sinTurno: 0 };
+let conTurno = false;
 const _get = Rango.prototype.getValues, _set = Rango.prototype.setValues;
 Rango.prototype.getValues = function () { uso.lecturas++; uso.celdas += this.nr * this.nc; return _get.call(this); };
 Rango.prototype.setValues = function (v) { uso.escrituras++; return _set.call(this, v); };
@@ -99,9 +100,9 @@ const drive = {
   },
 };
 const contexto = vm.createContext({
-  SpreadsheetApp: { getActive: () => { uso.abrir++; return libro; }, flush() {} },
+  SpreadsheetApp: { getActive: () => { uso.abrir++; if (!conTurno) uso.sinTurno++; return libro; }, flush() {} },
   CacheService: { getScriptCache: () => cacheScript },
-  LockService: { getScriptLock: () => ({ waitLock() { uso.turnos++; }, releaseLock() {} }) },
+  LockService: { getScriptLock: () => ({ waitLock() { if (conTurno) throw new Error('Turno pedido dos veces'); conTurno = true; uso.turnos++; }, releaseLock() { conTurno = false; } }) },
   PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => propiedades[k] ?? null, setProperty: (k, v) => { propiedades[k] = v; } }) },
   ContentService: {
     MimeType: { JSON: 'json' },
